@@ -1,0 +1,9 @@
+data/
+data_clahe/
+outputs/
+outputs_v2/
+outputs_densenet_exp1/
+__pycache__/
+*.pth
+*.pyc
+.DS_Store

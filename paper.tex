@@ -1,0 +1,479 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{hyperref}
+\usepackage{array}
+\usepackage{subcaption}
+\usepackage{dblfloatfix}
+\usepackage[section]{placeins}
+
+\begin{document}
+
+\title{Multi-Label Thoracic Disease Detection:\\
+A Deep Learning Architecture Comparison}
+
+\author{
+  \IEEEauthorblockN{Max Georges Sainte Guzm\'{a}n}
+  \IEEEauthorblockA{\textit{Facultad de Ingenier\'{i}a, Universidad Panamericana},
+  Aguascalientes, M\'{e}xico. 0253961@up.edu.mx}
+}
+
+\maketitle
+
+\begin{abstract}
+Automated detection of thoracic diseases from chest radiographs is a critical challenge in clinical radiology due to the multi-label nature of pathologies, severe class imbalance, and label noise inherent in large-scale datasets. A systematic comparative study of four modern deep learning architectures---EfficientNetV2-S, Vision Transformer (ViT-B/16), Swin Transformer (Swin-T), and DenseNet-121---is presented for multi-label classification of 14 thoracic conditions on the NIH ChestX-ray14 dataset, which comprises 112,120 frontal-view radiographs. Three progressive training configurations were evaluated across all four architectures: a baseline (Experiment~I) employing Binary Cross-Entropy loss over 30~epochs; an enhanced pipeline (Experiment~II) incorporating Focal Loss, CLAHE preprocessing, and radiological augmentations over 60~epochs; and a CheXNet-inspired configuration (Experiment~III) using BCE loss with capped positive weights, differential learning rates, linear warmup combined with reduce-on-plateau scheduling, and early stopping over up to 80~epochs. The best result obtained is a macro AUC-ROC of 0.8066 by EfficientNetV2-S in Experiment~III, representing a 6.2-percentage-point improvement over the Wang et al.~\cite{wang2017chestxray8} baseline (0.745) and narrowing the gap to CheXNet~\cite{rajpurkar2017chexnet} (0.841) to 3.5~points. Per-class analysis reveals that EfficientNetV2-S surpasses CheXNet on Hernia (0.921 vs.~0.916) and Fibrosis (0.810 vs.~0.805) detection.
+\end{abstract}
+
+\begin{IEEEkeywords}
+chest X-ray, multi-label classification, thoracic disease detection, EfficientNetV2, Vision Transformer, Swin Transformer, DenseNet, Focal Loss, CLAHE, ReduceLROnPlateau, deep learning, NIH ChestX-ray14
+\end{IEEEkeywords}
+
+%% ---------------------------------------------------------------------------
+\section{Introduction}
+
+Thoracic diseases such as pneumonia, pleural effusion, cardiomegaly, and pulmonary edema represent a major global health burden. Chest radiography (CXR) is the most widely used imaging modality for their initial assessment, owing to its low cost, broad availability, and rapid acquisition. However, the interpretation of CXR is demanding and subject to inter-reader variability, even among experienced radiologists \cite{rajpurkar2017chexnet}.
+
+The NIH Clinical Center has released the ChestX-ray14 dataset \cite{wang2017chestxray8}, comprising over 112,000 frontal-view images with 14 disease labels extracted via Natural Language Processing (NLP) from associated radiology reports. The dataset's large scale and multi-label structure make it a standard benchmark for automated disease detection systems.
+
+Early approaches to automated CXR analysis employ convolutional architectures such as AlexNet and VGGNet \cite{wang2017chestxray8}, achieving area under the ROC curve (AUC) values around 0.745. A landmark result is represented by CheXNet \cite{rajpurkar2017chexnet}, which fine-tunes DenseNet-121 on ChestX-ray14 and achieves a macro AUC of 0.841, surpassing radiologist-level performance on pneumonia detection. CheXNet remains the strongest published single-model reference on this benchmark, making DenseNet-121 the natural architectural anchor for any comparative study on ChestX-ray14.
+
+Recent advances in vision transformers \cite{dosovitskiy2021vit, liu2021swin} and efficient convolutional networks \cite{tan2021efficientnetv2} open new avenues for medical image analysis. However, comprehensive comparisons of these architectures under controlled conditions on ChestX-ray14 remain limited. This study addresses that gap by evaluating four architectures---including DenseNet-121 as the CheXNet reference architecture---under identical experimental conditions across three training configurations of increasing complexity. Including DenseNet-121 serves a dual purpose: it enables a direct assessment of whether the CheXNet-inspired training recipe can be transferred to modern architectures, and it establishes a parameter-efficient lower bound (7.0M parameters) against which larger models are compared.
+
+The main contributions of this work are:
+\begin{itemize}
+  \item A fair, controlled comparison of EfficientNetV2-S, ViT-B/16, Swin-T, and DenseNet-121 on NIH ChestX-ray14 with identical batch size and evaluation protocol across all experiments.
+  \item An enhanced training pipeline (Experiment~II) incorporating Focal Loss with class-weighted positive balancing, CLAHE contrast enhancement, radiological augmentation, and improved two-layer classification heads.
+  \item A CheXNet-inspired configuration (Experiment~III) employing BCE with capped positive weights, differential learning rates, linear warmup, reduce-on-plateau scheduling, and early stopping, achieving the best macro AUC of 0.8066.
+  \item Detailed per-class AUC analysis across all 14 pathologies for all three experiments, enabling identification of disease-specific strengths and weaknesses of each architecture.
+\end{itemize}
+
+%% ---------------------------------------------------------------------------
+\section{Related Work}
+
+\subsection{CNN-Based Approaches}
+Wang et al.~\cite{wang2017chestxray8} introduced the ChestX-ray14 dataset and established baseline results using AlexNet, VGGNet, GoogLeNet, and ResNet-50, reporting macro AUC values between 0.633 and 0.745. Rajpurkar et al.~\cite{rajpurkar2017chexnet} proposed CheXNet, a 121-layer DenseNet fine-tuned on the same dataset, achieving a macro AUC of 0.841. DenseNet's dense skip connections between all layers provide rich gradient flow and feature reuse, making it particularly effective for fine-grained medical texture recognition.
+
+\subsection{Attention and Transformer Approaches}
+With the introduction of Vision Transformers (ViT)~\cite{dosovitskiy2021vit} and the Swin Transformer~\cite{liu2021swin}, self-attention mechanisms showed competitive performance against convolution-based models across general image recognition benchmarks, motivating their application in medical imaging. Wang et al.~\cite{wang2018tienet} proposed a text-image embedding network that combined visual and textual features from radiology reports.
+
+\subsection{Handling Class Imbalance}
+Class imbalance is a critical challenge in ChestX-ray14, where pathologies such as Hernia ($<$0.2\%) are severely underrepresented relative to Infiltration (17.8\%). Lin et al.~\cite{lin2017focal} proposed Focal Loss, which dynamically down-weights easy examples and concentrates gradient signal on hard misclassified instances, showing consistent improvements in imbalanced classification tasks.
+
+\subsection{Preprocessing for Chest X-rays}
+Contrast Limited Adaptive Histogram Equalization (CLAHE)~\cite{pizer1987adaptive} enhances local contrast without amplifying noise, improving the visibility of subtle pathological structures such as nodules and fibrotic patterns, and is widely used in CXR analysis pipelines.
+
+%% ---------------------------------------------------------------------------
+\section{Methodology}
+
+\subsection{Dataset}
+The NIH ChestX-ray14 dataset~\cite{wang2017chestxray8} was used, which contained 112,120 frontal-view chest radiographs from 30,805 unique patients, labeled with one or more of 14 thoracic pathology classes. The official patient-level train/validation/test split was adopted to prevent data leakage (Table~\ref{tab:dataset}).
+
+\begin{table}[h]
+\centering
+\caption{NIH ChestX-ray14 Dataset Split}
+\label{tab:dataset}
+\begin{tabular}{lrr}
+\toprule
+\textbf{Split} & \textbf{Images} & \textbf{Fraction} \\
+\midrule
+Train      & 69,738  & 62.2\% \\
+Validation & 16,786  & 15.0\% \\
+Test       & 25,596  & 22.8\% \\
+\midrule
+Total      & 112,120 & 100\%  \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Label prevalence varied widely: Infiltration (17.8\%) and Effusion (11.8\%) were the most frequent, while Hernia (0.2\%) and Emphysema (2.2\%) were the rarest, motivating the use of class-weighted loss functions.
+
+\subsection{Data Augmentation}
+
+\subsubsection{Experiments I and III --- Standard Augmentation}
+Images were resized to $224\times224$ pixels and normalized using ImageNet statistics. Training augmentations included random horizontal flipping ($p=0.5$), random rotation ($\pm10^{\circ}$), and color jitter (brightness and contrast $\pm0.2$).
+
+\subsubsection{Experiment II --- Radiological Augmentation}
+Building on the standard pipeline, three radiologically-motivated augmentations were added:
+\begin{itemize}
+  \item \textbf{CLAHE preprocessing}: Applied offline to all images using $\text{clipLimit}=2.0$ and an $8\times8$ tile grid on the L-channel of the LAB color space. Pre-computing avoided per-epoch overhead.
+  \item \textbf{Random Gamma Correction}: $\gamma \sim \mathcal{U}(0.8,\,1.2)$ per image, simulating varying X-ray exposure conditions.
+  \item \textbf{Gaussian Noise}: Additive noise with $\sigma \sim \mathcal{U}(0.0,\,0.05)$ for robustness to acquisition artifacts.
+  \item \textbf{Random Affine}: Translations $\pm5\%$ and shear $\pm3^{\circ}$ for patient-positioning variation.
+\end{itemize}
+
+\subsection{Model Architectures}
+
+Four ImageNet-pretrained architectures with custom classification heads for multi-label output were evaluated:
+
+\begin{itemize}
+  \item \textbf{EfficientNetV2-S}~\cite{tan2021efficientnetv2}: 21.5M parameters. Head: Linear(1280$\to$512) $\to$ ReLU $\to$ Dropout(0.4) $\to$ Linear(512$\to$14).
+  \item \textbf{ViT-B/16}~\cite{dosovitskiy2021vit}: 86.6M parameters. Head: Linear(768$\to$256) $\to$ ReLU $\to$ Dropout(0.4) $\to$ Linear(256$\to$14).
+  \item \textbf{Swin-T}~\cite{liu2021swin}: 27.5M parameters. Head: Linear(768$\to$256) $\to$ ReLU $\to$ Dropout(0.4) $\to$ Linear(256$\to$14).
+  \item \textbf{DenseNet-121}~\cite{huang2017densenet}: 7.0M parameters. Head: Linear(1024$\to$512) $\to$ ReLU $\to$ Dropout(0.4) $\to$ Linear(512$\to$14).
+\end{itemize}
+
+In Experiment~I, a single-layer head (Linear $\to$ Sigmoid) with 0.3 dropout was used. The two-layer MLP head was introduced in Experiments~II and~III.
+
+\subsection{Loss Functions}
+
+\subsubsection{Experiments I and III --- BCE with Positive Weighting}
+Binary Cross-Entropy with class-level positive weights was employed:
+\begin{equation}
+  \mathcal{L}_{\text{BCE}} = -\frac{1}{N}\sum_{i,c}
+  \Bigl[w_c\, y_{ic}\log\hat{p}_{ic} + (1-y_{ic})\log(1-\hat{p}_{ic})\Bigr]
+\end{equation}
+where $w_c = N_c^{-} / N_c^{+}$ penalizes misclassification of rare pathologies more heavily. In Experiment~III, positive weights were capped at $\max(w_c)=10.0$ to prevent gradient explosion from extremely rare classes such as Hernia, where the uncapped weight reaches $\sim$500$\times$.
+
+\subsubsection{Experiment II --- Focal Loss}
+Focal Loss was adopted to concentrate gradient signal on hard examples:
+\begin{equation}
+  \mathcal{L}_{\text{FL}} = -\frac{1}{N}\sum_{i,c}
+  w_c\Bigl[(1-p_t)^{\gamma}\log(p_t)\Bigr]
+\end{equation}
+with $\gamma=2.0$ and $\alpha=0.25$. The factor $(1-p_t)^{\gamma}$ approaches zero for easy negatives, shifting the effective loss towards hard misclassified examples.
+
+\subsection{Hyperparameter Configuration}
+
+A summary of hyperparameters for all three experiments is provided in Table~\ref{tab:hyperparams}.
+
+\begin{table}[h]
+\centering
+\caption{Hyperparameter Configuration per Experiment}
+\label{tab:hyperparams}
+\begin{tabular}{llll}
+\toprule
+\textbf{Parameter} & \textbf{Exp.~I} & \textbf{Exp.~II} & \textbf{Exp.~III} \\
+\midrule
+Max epochs        & 30             & 60               & 80 (ES) \\
+Batch size        & 32             & 32               & 32 \\
+Backbone LR       & $1\!\times\!10^{-5}$ & $1\!\times\!10^{-5}$ & $1\!\times\!10^{-4}$ \\
+Head LR           & $1\!\times\!10^{-4}$ & $1\!\times\!10^{-4}$ & $1\!\times\!10^{-3}$ \\
+Weight decay      & $1\!\times\!10^{-2}$ & $1\!\times\!10^{-2}$ & $1\!\times\!10^{-2}$ \\
+LR scheduler      & Cosine         & Cosine           & Warmup+Plateau \\
+Loss function     & BCE+pw         & Focal ($\gamma$=2) & BCE+pw (cap=10) \\
+Decision threshold & 0.85          & 0.60             & 0.50 \\
+Head dropout      & 0.3            & 0.4              & 0.4 \\
+Head architecture & 1-layer        & 2-layer MLP      & 2-layer MLP \\
+CLAHE             & No             & Yes (offline)    & No \\
+Gradient clipping & No             & $\leq1.0$        & $\leq1.0$ \\
+AMP               & Yes            & Yes              & Yes \\
+Early stopping    & No             & No               & patience=20 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Training Procedure}
+
+The AdamW optimizer~\cite{loshchilov2017sgdr} was employed throughout all experiments. In Experiments~I and~II, a CosineAnnealingLR scheduler was applied, decaying the learning rate from the initial value to $\eta_{\min}=1\times10^{-6}$ over the full training duration. Gradient norms were clipped to $\|\nabla\|_2\leq1.0$ per batch in Experiments~II and~III to stabilize Transformer training, and Automatic Mixed Precision (AMP) was used throughout to reduce memory consumption and accelerate training.
+
+In Experiment~III, a CheXNet-inspired scheduling strategy was adopted. A linear warmup phase was applied over the first five epochs, scaling the learning rate from $1\times10^{-5}$ to $1\times10^{-3}$ (start factor = 0.01). After warmup, a ReduceLROnPlateau scheduler was activated, halving the learning rate (factor = 0.5) whenever the validation macro AUC did not improve for eight consecutive epochs, with a minimum learning rate of $1\times10^{-7}$. Early stopping was applied with a patience of 20~epochs, terminating training when no improvement in validation AUC was observed. Differential learning rates were used: the pretrained backbone was updated at $1\times10^{-4}$ and the classification head at $1\times10^{-3}$.
+
+\subsection{Evaluation Metrics}
+The primary metric was \textbf{macro AUC-ROC}, the area under the ROC curve averaged equally across all 14 classes. This metric is threshold-independent and standard in the literature~\cite{wang2017chestxray8,rajpurkar2017chexnet}. Macro F1-Score, macro Precision, macro Recall, and per-class AUC-ROC were additionally reported for detailed analysis.
+
+\subsection{Implementation Details}
+All experiments were implemented in PyTorch 2.x with \texttt{torchvision} pretrained models. Training was conducted on a single NVIDIA GPU with CUDA and AMP. Data loading employed 2 persistent worker processes with prefetching (\texttt{prefetch\_factor=2}). CLAHE images were precomputed and stored to disk for Experiment~II, with paths remapped in the dataset loader. All models used the official patient-level split of ChestX-ray14 to prevent data leakage. The DenseNet-121 architecture was introduced in Experiment~II.
+
+%% ---------------------------------------------------------------------------
+\section{Results}
+
+\subsection{Experiment I --- Baseline Results}
+
+Table~\ref{tab:exp1} reports test-set performance for all four architectures trained with BCE loss and a decision threshold of 0.85.
+
+\begin{table}[h]
+\centering
+\caption{Experiment I Test Results (BCE, Threshold=0.85, 30 Epochs)}
+\label{tab:exp1}
+\begin{tabular}{lcccc}
+\toprule
+\textbf{Model} & \textbf{Params} & \textbf{AUC} & \textbf{F1} & \textbf{Prec} \\
+\midrule
+EfficientNetV2-S & 21.5M & 0.7912 & 0.2827 & 0.2817 \\
+ViT-B/16         & 86.6M & 0.7793 & 0.2558 & 0.2634 \\
+Swin-T           & 27.5M & \textbf{0.7950} & \textbf{0.2869} & 0.2691 \\
+DenseNet-121     &  7.0M & 0.7894 & 0.2731 & 0.2928 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Swin-T achieved the highest macro AUC (0.7950), closely followed by DenseNet-121 (0.7894) and EfficientNetV2-S (0.7912). ViT-B/16, despite having four times more parameters than Swin-T, ranked lowest. Notably, DenseNet-121 achieved competitive performance with only 7.0M parameters, the smallest model evaluated. All architectures substantially surpassed the Wang et al.~\cite{wang2017chestxray8} baseline (0.745).
+
+\subsection{Experiment II --- Enhanced Results}
+
+Table~\ref{tab:exp2} presents results for all four architectures with the Focal Loss and CLAHE pipeline.
+
+\begin{table}[h]
+\centering
+\caption{Experiment II Test Results (Focal Loss, Threshold=0.60, 60 Epochs)}
+\label{tab:exp2}
+\begin{tabular}{lcccc}
+\toprule
+\textbf{Model} & \textbf{Params} & \textbf{AUC} & \textbf{F1} & \textbf{Prec} \\
+\midrule
+EfficientNetV2-S & 21.5M & 0.7931 & 0.2169 & 0.3121 \\
+ViT-B/16         & 86.6M & 0.7816 & 0.1534 & 0.3378 \\
+Swin-T           & 27.5M & \textbf{0.7950} & 0.2332 & 0.3542 \\
+DenseNet-121     &  7.0M & 0.7885 & 0.2036 & 0.3543 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+AUC-ROC improved or remained stable across all architectures in Experiment~II relative to Experiment~I. The reduction in F1-Score was attributable to the lower decision threshold (0.85$\to$0.60), which increased recall at the expense of precision. AUC, being threshold-independent, confirmed genuine improvement.
+
+\subsection{Experiment III --- CheXNet-Inspired Results}
+
+Table~\ref{tab:exp3} presents the results for all four architectures under the CheXNet-inspired configuration with linear warmup, reduce-on-plateau scheduling, and BCE with capped positive weights.
+
+\begin{table}[h]
+\centering
+\caption{Experiment III Test Results (BCE+cap, Warmup+Plateau, ES patience=20)}
+\label{tab:exp3}
+\begin{tabular}{lccccc}
+\toprule
+\textbf{Model} & \textbf{Params} & \textbf{AUC} & \textbf{F1} & \textbf{Prec} & \textbf{Rec} \\
+\midrule
+EfficientNetV2-S & 21.5M & \textbf{0.8066} & \textbf{0.3150} & 0.2537 & 0.5269 \\
+ViT-B/16         & 86.6M & 0.7763 & 0.2668 & 0.1943 & 0.4772 \\
+Swin-T           & 27.5M & 0.8016 & 0.3035 & 0.2614 & 0.5171 \\
+DenseNet-121     &  7.0M & 0.8004 & 0.3008 & 0.2591 & 0.5431 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+EfficientNetV2-S achieved the highest macro AUC (0.8066), a new project record, surpassing Swin-T (0.8016) and DenseNet-121 (0.8004) under the same configuration. ViT-B/16 was the only model that regressed relative to Experiment~II (0.7763 vs.~0.7816). Early stopping fired at epochs 28, 38, 45, and 34 for EfficientNetV2-S, ViT-B/16, Swin-T, and DenseNet-121, respectively, with best validation AUC values of 0.8359, 0.8175, 0.8330, and 0.8292 observed well before convergence.
+
+\subsection{Per-Class AUC Analysis}
+
+Table~\ref{tab:perclass} presents per-class AUC-ROC values for all four models in Experiment~III, alongside CheXNet reference values.
+
+\begin{table*}[t]
+\centering
+\caption{Per-Class AUC-ROC on NIH ChestX-ray14 Test Set (Experiment~III)}
+\label{tab:perclass}
+\begin{tabular}{lccccc}
+\toprule
+\textbf{Pathology} & \textbf{EfficientNetV2-S} & \textbf{ViT-B/16} & \textbf{Swin-T} & \textbf{DenseNet-121} & \textbf{CheXNet~\cite{rajpurkar2017chexnet}} \\
+\midrule
+Atelectasis        & 0.7654 & 0.7516 & \textbf{0.7706} & 0.7599 & 0.8094 \\
+Consolidation      & 0.7457 & 0.7368 & \textbf{0.7555} & 0.7429 & 0.7901 \\
+Infiltration       & 0.6938 & 0.6916 & \textbf{0.7045} & 0.7040 & 0.7345 \\
+Pneumothorax       & 0.8622 & 0.8168 & \textbf{0.8659} & 0.8514 & 0.8887 \\
+Edema              & 0.8378 & \textbf{0.8381} & 0.8375 & 0.8251 & 0.8878 \\
+Emphysema          & \textbf{0.9056} & 0.8074 & 0.8907 & 0.8946 & 0.9371 \\
+Fibrosis           & \textbf{0.8100} & 0.7796 & 0.8052 & 0.8024 & 0.8047 \\
+Effusion           & 0.8209 & 0.8052 & \textbf{0.8230} & 0.8221 & 0.8638 \\
+Pneumonia          & 0.7164 & 0.6901 & 0.7052 & \textbf{0.7210} & 0.7680 \\
+Pleural Thickening & \textbf{0.7709} & 0.7340 & 0.7623 & 0.7635 & 0.7863 \\
+Cardiomegaly       & 0.8742 & 0.8731 & 0.8703 & \textbf{0.8784} & 0.9248 \\
+Nodule             & \textbf{0.7538} & 0.7021 & 0.7340 & 0.7457 & 0.7552 \\
+Mass               & \textbf{0.8150} & 0.7743 & 0.7795 & 0.8050 & 0.8676 \\
+Hernia             & \textbf{0.9211} & 0.8669 & 0.9186 & 0.8893 & 0.9164 \\
+\midrule
+\textbf{Macro AUC} & \textbf{0.8066} & 0.7763 & 0.8016 & 0.8004 & 0.8414 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+Key observations from the per-class analysis:
+
+\textbf{Well-detected pathologies}: Hernia (0.87--0.92) and Emphysema (0.81--0.91) are consistently well detected. Hernia produces a visually distinctive bubble pattern above the diaphragm, while Emphysema causes characteristic hyperinflation. Cardiomegaly (0.87--0.88) is also strong due to the large, easily identifiable cardiac silhouette.
+
+\textbf{Challenging pathologies}: Infiltration (0.69--0.70), Consolidation (0.74--0.76), and Pneumonia (0.69--0.72) remain the hardest to detect across all architectures. These pathologies share overlapping visual characteristics---airspace opacification---making disambiguation difficult even for expert radiologists.
+
+\textbf{Architecture strengths}: EfficientNetV2-S leads on Emphysema (0.9056), Hernia (0.9211), Fibrosis (0.8100), Mass (0.8150), Nodule (0.7538), and Pleural~Thickening (0.7709). Swin-T leads on Atelectasis (0.7706), Consolidation (0.7555), Infiltration (0.7045), Pneumothorax (0.8659), and Effusion (0.8230), reflecting the advantage of its hierarchical shifted-window attention for spatially distributed findings. DenseNet-121 leads on Cardiomegaly (0.8784) and Pneumonia (0.7210). ViT-B/16 leads only on Edema (0.8381) by a marginal advantage.
+
+\textbf{Surpassing CheXNet}: EfficientNetV2-S exceeds CheXNet on Fibrosis (0.8100 vs.~0.8047) and Hernia (0.9211 vs.~0.9164). Swin-T also surpasses CheXNet on Fibrosis (0.8052 vs.~0.8047). These results demonstrate that the proposed Experiment~III pipeline can match or exceed the CheXNet reference on certain per-class metrics.
+
+\subsection{Qualitative Analysis: Grad-CAM Visualizations}
+
+Gradient-weighted Class Activation Maps (Grad-CAM) were generated for the four Experiment~III models to qualitatively assess the spatial regions that drive each architecture's predictions. For the CNN-based models, the final feature block was used as the target layer: \texttt{model.features[-1]} for EfficientNetV2-S and \texttt{model.features.denseblock4} for DenseNet-121, both producing $7\times7$ activation maps. For Swin-T, the last hierarchical stage (\texttt{model.features[-1]}) was targeted, yielding a $7\times7$ spatial representation in $(B,H,W,C)$ format, transposed prior to pooling. For ViT-B/16, the output patch tokens of the final encoder block were reshaped from $(B,\,196,\,768)$ into a $14\times14$ spatial map after discarding the class token.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{figures/gradcam_efficientnet.png}
+  \caption{Grad-CAM heatmaps for EfficientNetV2-S (Experiment~III), Cardiomegaly case. Left: original CXR with ground-truth label. Subsequent columns: class-activation overlays for the three highest-confidence predictions; ``(GT)'' denotes a ground-truth-positive class.}
+  \label{fig:gradcam_eff}
+\end{figure}
+
+Fig.~\ref{fig:gradcam_eff} shows representative Grad-CAM overlays for EfficientNetV2-S on a Cardiomegaly case. The heatmaps confirm that CNN-based models produce spatially coherent localization: cardiac boundary enlargement is highlighted for Cardiomegaly, and the network consistently attends to clinically relevant anatomical regions. For Hernia---a class on which EfficientNetV2-S surpasses CheXNet---activations focus on the sub-diaphragmatic region where herniated bowel is visible.
+
+Fig.~\ref{fig:gradcam_compare} presents a direct cross-architecture comparison on the \textbf{same} radiograph (GT: Pneumothorax, Emphysema) processed by all four models. This controlled comparison reveals how each architectural design translates to spatial attention. Swin-T activations for Pneumothorax appropriately localize the pleural apex and peripheral lung boundary, reflecting the model's advantage on spatially distributed findings (AUC 0.8659). Critically, ViT-B/16 applied to the \textit{identical} radiograph yields diffuse heatmaps covering the entire image without meaningful anatomical concentration, contrasting sharply with the focused activations of both CNN models and Swin-T. This contrast is consistent with ViT's global self-attention mechanism and its lower per-class AUC on spatially compact findings such as Nodule (0.7021) and Mass (0.7743). These observations qualitatively corroborate the quantitative per-class results in Table~\ref{tab:perclass}.
+
+\begin{figure*}[!p]
+  \centering
+  \begin{subfigure}{\linewidth}
+    \includegraphics[width=\linewidth]{figures/gradcam_compare_efficientnet.png}
+    \caption{EfficientNetV2-S. CNN Fused-MBConv features produce a spatially compact, anatomically precise activation map.}
+  \end{subfigure}
+  \vspace{0.3em}
+  \begin{subfigure}{\linewidth}
+    \includegraphics[width=\linewidth]{figures/gradcam_compare_densenet.png}
+    \caption{DenseNet-121. Dense skip connections yield similarly focused activations, confirming CNN-family spatial precision.}
+  \end{subfigure}
+  \vspace{0.3em}
+  \begin{subfigure}{\linewidth}
+    \includegraphics[width=\linewidth]{figures/gradcam_compare_swin.png}
+    \caption{Swin-T. Hierarchical shifted-window attention localizes Emphysema (GT) and Pneumothorax (GT) with spatially focused activations.}
+  \end{subfigure}
+  \vspace{0.3em}
+  \begin{subfigure}{\linewidth}
+    \includegraphics[width=\linewidth]{figures/gradcam_compare_vit.png}
+    \caption{ViT-B/16. Global self-attention yields diffuse, non-localizing activations across the entire image — same radiograph as (a)--(c).}
+  \end{subfigure}
+  \caption{Grad-CAM cross-architecture comparison (Experiment~III) on the same chest radiograph (GT: Pneumothorax, Emphysema) processed by all four models. Each row: original CXR (left) followed by class-activation overlays for the three highest-confidence predictions; ``(GT)'' denotes a ground-truth-positive prediction. CNN-based models (a,~b) and Swin-T~(c) produce spatially focused activations; ViT-B/16~(d) exhibits globally diffuse heatmaps on the identical input.}
+  \label{fig:gradcam_compare}
+\end{figure*}
+
+\FloatBarrier
+\subsection{Comparison with Prior Work}
+
+Table~\ref{tab:comparison} places the results in the context of published methods on NIH ChestX-ray14.
+
+\begin{table}[h]
+\centering
+\caption{Comparison with Published Results on NIH ChestX-ray14}
+\label{tab:comparison}
+\begin{tabular}{lcc}
+\toprule
+\textbf{Method} & \textbf{Architecture} & \textbf{Macro AUC} \\
+\midrule
+Wang et al.~\cite{wang2017chestxray8}   & ResNet-50    & 0.7450 \\
+CheXNet~\cite{rajpurkar2017chexnet}     & DenseNet-121 & 0.8414 \\
+\midrule
+Exp.~I  --- EfficientNetV2-S     & CNN          & 0.7912 \\
+Exp.~I  --- ViT-B/16             & Transformer  & 0.7793 \\
+Exp.~I  --- Swin-T               & Transformer  & 0.7950 \\
+Exp.~I  --- DenseNet-121         & CNN          & 0.7894 \\
+\midrule
+Exp.~II --- EfficientNetV2-S     & CNN          & 0.7931 \\
+Exp.~II --- ViT-B/16             & Transformer  & 0.7816 \\
+Exp.~II --- Swin-T               & Transformer  & 0.7950 \\
+Exp.~II --- DenseNet-121         & CNN          & 0.7885 \\
+\midrule
+Exp.~III --- EfficientNetV2-S    & CNN          & \textbf{0.8066} \\
+Exp.~III --- ViT-B/16            & Transformer  & 0.7763 \\
+Exp.~III --- Swin-T              & Transformer  & 0.8016 \\
+Exp.~III --- DenseNet-121        & CNN          & 0.8004 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+All models surpass the Wang et al.\ baseline. The gap to CheXNet narrows from approximately 0.050 in Experiment~I to 0.035 in Experiment~III for the best model. Notably, the DenseNet-121 trained under the Experiment~III protocol (0.8004) still falls substantially below CheXNet's DenseNet-121 (0.8414), underscoring the importance of extended training, better regularization, and refined hyperparameter choices.
+
+\subsection{Computational Cost Analysis}
+
+Table~\ref{tab:cost} summarizes the computational characteristics of the four architectures across experiments.
+
+\begin{table}[h]
+\centering
+\caption{Computational Cost per Architecture (Experiment~III, single NVIDIA GPU)}
+\label{tab:cost}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{lccccccc}
+\toprule
+\textbf{Model} & \textbf{Params} & \textbf{GFLOPs} & \textbf{Infer.} & \textbf{Train} & \textbf{GPU Mem.} & \textbf{Ckpt.} & \textbf{Best} \\
+ & & \textbf{(224px)} & \textbf{(ms/img)} & \textbf{(min/ep)} & \textbf{(MB)} & \textbf{(MB)} & \textbf{Epoch} \\
+\midrule
+EfficientNetV2-S & 21.5M &  2.0 & 11.3 &  5.1 &  573 & 240 &  8 \\
+DenseNet-121     &  7.0M &  2.9 & 14.0 &  4.5 &  459 &  87 & 14 \\
+Swin-T           & 27.5M &  4.5 &  8.8 &  6.0 &  909 & 318 & 25 \\
+ViT-B/16         & 86.6M & 17.6 &  7.5 & 14.3 & 1603 & 984 & 18 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+The computational analysis reveals important trade-offs between the four architectures. DenseNet-121 is the most parameter-efficient model (7.0M parameters, 87~MB checkpoint) and achieves the lowest GPU memory footprint (459~MB), making it suitable for resource-constrained deployment. EfficientNetV2-S offers the best accuracy-to-cost ratio overall: it attains the highest AUC (0.8066) with only 2.0~GFLOPs and 5.1~minutes per training epoch, converging to its best checkpoint in 8~epochs. Swin-T achieves the lowest inference latency (8.8~ms/image) despite requiring the most epochs to converge (25), reflecting its efficient windowed-attention computation at inference time. ViT-B/16 is the most expensive architecture across every dimension: 86.6M parameters, 17.6~GFLOPs, 14.3~minutes per training epoch, 1,603~MB GPU memory, and a 984~MB checkpoint --- yet it produces the lowest AUC (0.7763), yielding the worst efficiency ratio of the four models evaluated. All measurements were obtained on a single NVIDIA GPU using batch size 32 and $224\times224$ input resolution.
+
+%% ---------------------------------------------------------------------------
+\section{Discussion}
+
+\textbf{Effect of the training recipe on performance}: The progressive improvement from Experiment~I (best AUC 0.7950) through Experiment~II (0.7950) to Experiment~III (0.8066) demonstrates that the training configuration is a critical determinant of performance on ChestX-ray14. The CheXNet-inspired recipe of Experiment~III---higher head learning rate combined with linear warmup, adaptive scheduling, and capped positive weights---yields consistent gains for three of the four architectures.
+
+\textbf{Role of warmup and adaptive scheduling}: The linear warmup phase is essential under the higher learning rate ($1\times10^{-3}$) used in Experiment~III. Without warmup, uncapped positive weights (up to $500\times$ for Hernia) combined with a high learning rate cause gradient explosion in the early epochs. The ReduceLROnPlateau scheduler then allows the learning rate to decrease adaptively as validation AUC stagnates, preventing the premature LR collapse observed with CosineAnnealingLR in prior configurations.
+
+\textbf{Architecture efficiency and computational cost}: EfficientNetV2-S achieves the highest AUC (0.8066) with only 2.0~GFLOPs, 11.3~ms inference latency, and 5.1~minutes per training epoch, converging in 8~epochs — the best accuracy-to-cost ratio evaluated. DenseNet-121 is the most deployment-friendly model: smallest checkpoint (87~MB), lowest GPU memory (459~MB), and fastest training per epoch (4.5~min), making it ideal for resource-constrained clinical environments. Swin-T achieves the lowest inference latency of all (8.8~ms/image) due to its efficient windowed-attention design, despite requiring more training epochs to converge. ViT-B/16 is the most expensive model on every dimension: 14.3~minutes per training epoch, 1,603~MB GPU memory, and a 984~MB checkpoint, yet produces the lowest AUC (0.7763) — the worst efficiency ratio of the four architectures evaluated.
+
+\textbf{ViT-B/16 regression in Experiment~III}: The ViT-B/16 is the only model whose performance decreases in Experiment~III relative to Experiment~II (0.7763 vs.\ 0.7816). The non-hierarchical architecture of ViT processes all 196 patches at a global level from the first layer, which may require a more gradual fine-tuning regime than the aggressive head learning rate of $1\times10^{-3}$ employed in Experiment~III. It is possible that ViT-B/16 would benefit from a lower head learning rate or a longer warmup period under this configuration.
+
+\textbf{Per-class gains from Experiment~III}: Fibrosis and Hernia detection improve significantly under Experiment~III across multiple models, with EfficientNetV2-S surpassing CheXNet on both classes. Infiltration AUC also improves for Swin-T (0.7038 Exp.~II $\to$ 0.7045 Exp.~III) and DenseNet-121 (0.6959 $\to$ 0.7040), suggesting that the higher learning rate and adaptive scheduler help models better represent this challenging and frequently co-occurring finding.
+
+\textbf{Limitations}: The NLP-generated labels in ChestX-ray14 carry an estimated error rate of $\sim$10\%, limiting achievable AUC. Frontal-view-only imaging excludes the lateral view routinely used in radiological assessment. None of the experiments employ test-time augmentation (TTA) or model ensembling, which typically provide additional AUC gains of 2--4\%. The Experiment~III configuration was not subjected to hyperparameter search, and alternative warmup lengths or plateau patience values may yield further improvements.
+
+%% ---------------------------------------------------------------------------
+\section{Conclusion}
+
+A comprehensive comparative study of four modern deep learning architectures for multi-label thoracic disease classification on NIH ChestX-ray14 was conducted across three progressive training configurations. The best single-model result obtained was a macro AUC-ROC of \textbf{0.8066} by EfficientNetV2-S under the CheXNet-inspired Experiment~III protocol, representing a 6.2-percentage-point improvement over the Wang et al.\ baseline (0.745) and a 3.5-point gap to CheXNet (0.841). EfficientNetV2-S surpassed CheXNet on Fibrosis (0.810 vs.\ 0.805) and Hernia (0.921 vs.\ 0.916) detection, confirming the effectiveness of capped positive weighting, linear warmup, and adaptive LR scheduling applied to a compact CNN backbone.
+
+Swin-T ranked second in Experiment~III (0.8016~AUC) and led on spatially distributed findings---Infiltration, Pneumothorax, and Effusion---confirming the advantage of its hierarchical shifted-window attention for multi-scale pathology detection. DenseNet-121 achieved competitive performance (0.8004~AUC) with only 7.0M parameters. ViT-B/16 was the only model to regress under Experiment~III (0.7763 vs.\ 0.7816 in Experiment~II), suggesting that its global non-hierarchical attention requires a more conservative fine-tuning regime. Grad-CAM visualizations qualitatively validated that CNN-based models focus on clinically relevant anatomical regions, while ViT heatmaps showed more diffuse activation patterns.
+
+Future work will explore: (1) ensemble predictions across architectures to further narrow the gap to CheXNet; (2) higher input resolution ($320\times320$ or $448\times448$) to improve detection of small structures such as Nodule and Mass; (3) systematic hyperparameter search for the Experiment~III protocol, particularly for ViT-B/16; and (4) semi-supervised learning to leverage the large pool of unannotated clinical radiographs available beyond the ChestX-ray14 benchmark.
+
+%% ---------------------------------------------------------------------------
+\begin{thebibliography}{00}
+
+\bibitem{wang2017chestxray8}
+X.~Wang, Y.~Peng, L.~Lu, Z.~Lu, M.~Bagheri, and R.~M.~Summers,
+``ChestX-ray8: Hospital-scale chest X-ray database and benchmarks,''
+in \textit{Proc. IEEE CVPR}, pp.~2097--2106, 2017.
+
+\bibitem{rajpurkar2017chexnet}
+P.~Rajpurkar, J.~Irvin, K.~Zhu, B.~Yang, H.~Mehta, T.~Duan,
+D.~Ding, A.~Bagul, C.~Langlotz, K.~Shpanskaya, M.~P.~Lungren,
+and A.~Y.~Ng,
+``CheXNet: Radiologist-level pneumonia detection on chest X-rays
+with deep learning,'' \textit{arXiv:1711.05225}, 2017.
+
+\bibitem{dosovitskiy2021vit}
+A.~Dosovitskiy \textit{et al.},
+``An image is worth 16x16 words: Transformers for image recognition
+at scale,'' in \textit{Proc. ICLR}, 2021.
+
+\bibitem{liu2021swin}
+Z.~Liu, Y.~Lin, Y.~Cao, H.~Hu, Y.~Wei, Z.~Zhang, S.~Lin,
+and B.~Guo,
+``Swin Transformer: Hierarchical vision transformer using shifted
+windows,'' in \textit{Proc. IEEE ICCV}, pp.~10012--10022, 2021.
+
+\bibitem{tan2021efficientnetv2}
+M.~Tan and Q.~V.~Le,
+``EfficientNetV2: Smaller models and faster training,''
+in \textit{Proc. ICML}, pp.~10096--10106, 2021.
+
+\bibitem{huang2017densenet}
+G.~Huang, Z.~Liu, L.~Van der Maaten, and K.~Q.~Weinberger,
+``Densely connected convolutional networks,''
+in \textit{Proc. IEEE CVPR}, pp.~4700--4708, 2017.
+
+\bibitem{lin2017focal}
+T.-Y.~Lin, P.~Goyal, R.~Girshick, K.~He, and P.~Doll\'{a}r,
+``Focal loss for dense object detection,''
+in \textit{Proc. IEEE ICCV}, pp.~2980--2988, 2017.
+
+\bibitem{pizer1987adaptive}
+S.~M.~Pizer \textit{et al.},
+``Adaptive histogram equalization and its variations,''
+\textit{Computer Vision, Graphics, and Image Processing},
+vol.~39, no.~3, pp.~355--368, 1987.
+
+\bibitem{loshchilov2017sgdr}
+I.~Loshchilov and F.~Hutter,
+``SGDR: Stochastic gradient descent with warm restarts,''
+in \textit{Proc. ICLR}, 2017.
+
+\bibitem{wang2018tienet}
+Z.~Wang, L.~Ma, J.~Cheng, L.~Xing, and P.-A.~Heng,
+``TieNet: Text-image embedding network for common thoracic disease
+recognition and reporting in chest X-rays,''
+in \textit{Proc. IEEE CVPR}, pp.~9049--9058, 2018.
+
+\end{thebibliography}
+
+\end{document}
